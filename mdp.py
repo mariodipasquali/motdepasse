@@ -271,6 +271,7 @@ textarea{resize:vertical;min-height:64px}
 .fiche .val a{color:var(--bleu);text-decoration:none;font-weight:600}
 .fiche .val a:hover{text-decoration:underline}
 .fiche button{padding:3px 9px;font-size:.78rem}
+.fiche button.copie{background:#dcfce7;color:#16a34a}
 .mdp{letter-spacing:.18em}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:200;background:#1c2130;color:#fff;padding:11px 20px;border-radius:12px;font-size:.9rem;box-shadow:0 8px 24px rgba(15,18,34,.35);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw}
 #toast.visible{opacity:1;transform:translateX(-50%) translateY(-4px)}
@@ -362,7 +363,24 @@ function voileOn(){ $('voile').style.display='block' }
 function voileOff(){ $('voile').style.display='none'; $('modal_apercu').style.display='none'; $('modal_edit').style.display='none' }
 const LIBELLES={login:'Login',mdp1:'MdP 1',mdp2:'MdP 2',email:'eMail'};
 function copier(txt,lib){
-  navigator.clipboard.writeText(txt).then(()=>toast('✔ '+lib+' copié'),()=>toast('✖ Copie impossible'));
+  const ok=function(){toast('✔ '+lib+' copié dans le presse-papiers')};
+  const ko=function(){toast('✖ Copie impossible — recopiez manuellement',6000)};
+  // voie moderne, puis repli universel (execCommand) si refusé par le
+  // navigateur : au moins une des deux réussit sur tous les navigateurs.
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(ok,function(){repli()});
+  }else{repli()}
+  function repli(){
+    try{
+      const t=document.createElement('textarea');
+      t.value=txt;t.setAttribute('readonly','');
+      t.style.position='fixed';t.style.left='-9999px';
+      document.body.appendChild(t);t.select();t.setSelectionRange(0,txt.length);
+      const res=document.execCommand('copy');
+      document.body.removeChild(t);
+      if(res)ok();else ko();
+    }catch(e){ko()}
+  }
 }
 // délégation : les boutons 📋 portent data-copy, la fiche est leur parent
 // commun — aucun code JS n'est généré dans les attributs onclick.
@@ -371,21 +389,26 @@ document.addEventListener('click',function(ev){
   if(!b||!COURANT)return;
   const c=b.getAttribute('data-copy');
   copier(COURANT[c]||'',LIBELLES[c]||c);
+  // retour visuel immédiat SUR le bouton, en plus du toast
+  const ancien=b.textContent;
+  b.textContent='✔';b.classList.add('copie');
+  setTimeout(function(){b.textContent=ancien;b.classList.remove('copie')},1000);
 });
 function voirMdp(i){
   REVELE=!REVELE; afficherFiche(COURANT);
 }
+function ligneMdp(lib,v,champ){
+  // champ vide : affiché clairement, sans bouton de copie
+  if(!v)return '<div class="ligne"><span class="lib">'+lib+'</span><span class="val" style="color:var(--texte2);font-weight:400">(vide)</span></div>';
+  return '<div class="ligne"><span class="lib">'+lib+'</span><span class="val mdp">'+esc(REVELE?v:'••••••••')+'</span><button class="sec" data-copy="'+champ+'">📋</button></div>';
+}
 function afficherFiche(r){
-  const m1=REVELE?(r.mdp1||'—'):'••••••••';
-  const m2=REVELE?(r.mdp2||'—'):'••••••••';
   const L=[];
   L.push('<div class="ligne"><span class="lib">Intitulé</span><span class="val">'+esc(r.intitule)+'</span></div>');
   if(r.login) L.push('<div class="ligne"><span class="lib">Login</span><span class="val">'+esc(r.login)+'</span><button class="sec" data-copy="login">📋</button></div>');
   if(r.mdp1||r.mdp2){
-    L.push('<div class="ligne"><span class="lib">MdP 1</span><span class="val mdp">'+esc(m1)+'</span>'+
-      (r.mdp1?'<button class="sec" data-copy="mdp1">📋</button>':'')+'</div>');
-    L.push('<div class="ligne"><span class="lib">MdP 2</span><span class="val mdp">'+esc(m2)+'</span>'+
-      (r.mdp2?'<button class="sec" data-copy="mdp2">📋</button>':'')+'</div>');
+    L.push(ligneMdp('MdP 1',r.mdp1,'mdp1'));
+    L.push(ligneMdp('MdP 2',r.mdp2,'mdp2'));
     L.push('<div class="ligne" style="justify-content:flex-end"><button class="sec" onclick="voirMdp()">'+(REVELE?'🙈 Masquer':'👁 Afficher')+'</button></div>');
   }
   if(r.adresse_web) L.push('<div class="ligne"><span class="lib">Adresse web</span><span class="val"><a href="'+esc(lienWeb(r.adresse_web))+'" target="_blank" rel="noopener">'+esc(r.adresse_web)+'</a></span></div>');
