@@ -112,12 +112,25 @@ def champ(body, cle, obligatoire=False):
     return v or None
 
 # ---------------------------------------------------------------- API
-def api_liste():
+def api_liste(q):
+    """Liste complète, ou filtrée par recherche plein texte sur Intitulé,
+    Adresse Web, eMail, Téléphone 1/2 et Divers (jamais sur Login/MdP)."""
+    recherche = (q.get("q") or "").strip()
+    where, params = "", []
+    if recherche:
+        # jokers SQL échappés : recherche littérale
+        like = "%" + recherche.replace("\\", "\\\\").replace("%", "\\%") \
+            .replace("_", "\\_") + "%"
+        conds = []
+        for col in ("intitule", "adresse_web", "email", "tel1", "tel2", "divers"):
+            conds.append(f"{col} LIKE ? ESCAPE '\\'")
+            params.append(like)
+        where = " WHERE (" + " OR ".join(conds) + ")"
     db = get_db()
     try:
         lignes = [dict(r) for r in db.execute(
-            "SELECT id, intitule, fichier_nom FROM enregistrements "
-            "ORDER BY intitule COLLATE NOCASE")]
+            "SELECT id, intitule, fichier_nom FROM enregistrements" + where +
+            " ORDER BY intitule COLLATE NOCASE", params)]
         return {"enregistrements": lignes, "total": len(lignes)}
     finally:
         db.close()
@@ -273,6 +286,9 @@ textarea{resize:vertical;min-height:64px}
 .fiche button{padding:3px 9px;font-size:.78rem}
 .fiche button.copie{background:#dcfce7;color:#16a34a}
 .mdp{letter-spacing:.18em}
+.recherche{margin-bottom:12px}
+.recherche input{width:100%;font:inherit;padding:10px 14px;border:1.5px solid var(--bord);border-radius:12px;background:#fff;color:var(--texte);box-shadow:var(--ombre)}
+.recherche input:focus{outline:none;border-color:var(--bleu)}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:200;background:#1c2130;color:#fff;padding:11px 20px;border-radius:12px;font-size:.9rem;box-shadow:0 8px 24px rgba(15,18,34,.35);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw}
 #toast.visible{opacity:1;transform:translateX(-50%) translateY(-4px)}
 @media(max-width:600px){td .actions button{padding:6px 9px}.fiche .lib{width:88px}}
@@ -283,6 +299,7 @@ textarea{resize:vertical;min-height:64px}
 <button id="btn_nouveau">＋ Nouveau</button>
 </header>
 <main>
+<div class="recherche"><input id="f_recherche" placeholder="🔍 Rechercher (intitulé, adresse web, eMail, téléphones, divers)…"></div>
 <div class="carte">
 <table>
 <thead><tr><th>Intitulé</th><th>Fichier joint</th><th></th></tr></thead>
@@ -297,6 +314,11 @@ textarea{resize:vertical;min-height:64px}
 <button class="danger fermer" id="ap_fermer">✕</button>
 <h2>👁 Aperçu</h2>
 <div class="fiche" id="fiche"></div>
+<div class="pied">
+  <button type="button" class="danger" id="ap_suppr">🗑 Supprimer</button>
+  <span style="flex:1"></span>
+  <button type="button" class="sec" id="ap_modifier">✎ Modifier</button>
+</div>
 </section>
 
 <section class="modal" id="modal_edit" style="display:none">
@@ -344,9 +366,11 @@ async function apiGet(url){
   if(!r.ok){let m='erreur '+r.status;try{m=(await r.json()).error||m}catch(e){}throw new Error(m)}
   return r.json();
 }
+let TO=null;
 async function charger(){
   try{
-    const d=await apiGet('/api/data');
+    const q=$('f_recherche').value.trim();
+    const d=await apiGet('/api/data'+(q?'?q='+encodeURIComponent(q):''));
     $('nb').textContent=d.total+' enregistrement'+(d.total>1?'s':'');
     $('tbody').innerHTML=d.enregistrements.map(r=>'<tr>'+
       '<td class="intitule">'+esc(r.intitule)+'</td>'+
@@ -355,7 +379,7 @@ async function charger(){
       '<button class="sec" onclick="apercu('+r.id+')">Aperçu</button>'+
       '<button class="sec" onclick="modifier('+r.id+')">Modifier</button>'+
       '<button class="danger" onclick="suppr('+r.id+')">Supprimer</button></td></tr>'
-    ).join('')||'<tr><td colspan="3" class="vide">Aucun enregistrement — cliquez sur « ＋ Nouveau »</td></tr>';
+    ).join('')||'<tr><td colspan="3" class="vide">'+(q?'Aucun enregistrement ne correspond à cette recherche':'Aucun enregistrement — cliquez sur « ＋ Nouveau »')+'</td></tr>';
   }catch(e){toast('Erreur de chargement : '+e,8000)}
 }
 function telecharger(id){window.open('/api/fichier?id='+id)}
@@ -482,6 +506,23 @@ async function suppr(id){
   if(!confirm('Supprimer cet enregistrement (et son fichier joint éventuel) ?'))return;
   try{await apiPost('/api/suppression',{id:id});charger()}catch(e){toast('⚠ '+e.message)}
 }
+$('f_recherche').addEventListener('input',function(){clearTimeout(TO);TO=setTimeout(charger,300)});
+$('ap_modifier').onclick=function(){
+  if(!COURANT)return;
+  const id=COURANT.id;
+  voileOff();
+  modifier(id);
+};
+$('ap_suppr').onclick=async function(){
+  if(!COURANT)return;
+  if(!confirm('Supprimer cet enregistrement (et son fichier joint éventuel) ?'))return;
+  try{
+    await apiPost('/api/suppression',{id:COURANT.id});
+    COURANT=null;
+    voileOff();
+    charger();
+  }catch(e){toast('⚠ '+e.message)}
+};
 $('btn_nouveau').onclick=nouveau;
 $('ed_annuler').onclick=voileOff;
 $('ap_fermer').onclick=voileOff;
@@ -515,7 +556,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
             elif u.path == "/api/data":
-                self._json(api_liste())
+                self._json(api_liste(q))
             elif u.path == "/api/record":
                 self._json(api_record(q))
             elif u.path == "/api/fichier":

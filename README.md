@@ -33,15 +33,21 @@ identifiants de l'application Compte bancaire, ou en crée de nouveaux.
 que pour l'application n°1 (à accepter une fois par appareil).
 
 - **＋ Nouveau** : création d'un enregistrement, fichier joint optionnel ;
+- **Recherche** : champ actif au-dessus du tableau, sur Intitulé,
+  Adresse Web, eMail, Téléphone 1/2 et Divers (jamais sur Login/MdP) ;
 - **Aperçu** : fenêtre flottante avec tous les champs — mots de passe
-  masqués, révélables (👁) et copiables (📋), adresse web cliquable,
-  eMail en `mailto:`, téléphones en `tel:` ;
+  masqués, révélables (👁) et copiables (📋, avec repli si le navigateur
+  refuse le presse-papiers), adresse web cliquable, eMail en `mailto:`,
+  téléphones en `tel:` — plus boutons **✎ Modifier** et **🗑 Supprimer**
+  directement dans la fenêtre ;
 - **Modifier** : fenêtre préremplie ; remplacement du fichier joint par un
   nouveau téléversement, ou suppression du joint (case à cocher) ;
 - **Supprimer** : efface l'enregistrement **et** son fichier joint (avec
   confirmation) ;
 - la ligne d'accueil n'affiche que l'**Intitulé** + le bouton 📎 (s'il y a
-  un joint) + les trois boutons d'action.
+  un joint) + les trois boutons d'action ;
+- les champs vides de l'aperçu sont affichés « (vide) » sans bouton de
+  copie.
 
 ## Isolation avec l'application Compte bancaire
 
