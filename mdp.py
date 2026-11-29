@@ -270,6 +270,7 @@ tbody tr:hover td{background:var(--survol)}
 td .intitule{font-weight:600;overflow-wrap:anywhere}
 td .actions{white-space:nowrap;text-align:right}
 td .actions button{padding:4px 10px;font-size:.82rem;margin-left:4px}
+td .actions button[title]{padding:4px 9px}
 .vide{text-align:center;color:var(--texte2);padding:32px 10px;font-style:italic}
 #voile{position:fixed;inset:0;background:rgba(15,18,34,.45);backdrop-filter:blur(3px);z-index:99;display:none}
 .modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:100;width:min(560px,95vw);max-height:90vh;overflow-y:auto;background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:0 24px 64px rgba(15,18,34,.35);padding:20px;animation:pop .18s ease-out}
@@ -321,7 +322,7 @@ textarea{resize:vertical;min-height:64px}
 <h2>👁 Aperçu</h2>
 <div class="fiche" id="fiche"></div>
 <div class="pied">
-  <button type="button" class="danger" id="ap_suppr">🗑 Supprimer</button>
+  <button type="button" class="danger" id="ap_suppr">✕ Supprimer</button>
   <span style="flex:1"></span>
   <button type="button" class="sec" id="ap_modifier">✎ Modifier</button>
 </div>
@@ -383,8 +384,8 @@ async function charger(){
       '<td>'+(r.fichier_nom?'<button class="sec" onclick="telecharger('+r.id+')">📎 '+esc(r.fichier_nom)+'</button>':'<span style="color:var(--texte2)">—</span>')+'</td>'+
       '<td class="actions">'+
       '<button class="sec" onclick="apercu('+r.id+')">Aperçu</button>'+
-      '<button class="sec" onclick="modifier('+r.id+')">Modifier</button>'+
-      '<button class="danger" onclick="suppr('+r.id+')">Supprimer</button></td></tr>'
+      '<button class="sec" title="Modifier" onclick="modifier('+r.id+')">✎</button>'+
+      '<button class="danger" title="Supprimer" onclick="suppr('+r.id+')">✕</button></td></tr>'
     ).join('')||'<tr><td colspan="3" class="vide">'+(q?'Aucun enregistrement ne correspond à cette recherche':'Aucun enregistrement — cliquez sur « ＋ Nouveau »')+'</td></tr>';
   }catch(e){toast('Erreur de chargement : '+e,8000)}
 }
