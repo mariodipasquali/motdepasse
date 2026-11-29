@@ -1,0 +1,22 @@
+[Unit]
+Description=Gestionnaire de mots de passe (serveur HTTP local, derriere nginx)
+After=network.target
+
+[Service]
+Type=simple
+# Tout est regroupe dans /opt/mdp :
+#   - mdp.py      (le script)
+#   - mdp.db      (la base SQLite)
+#   - fichiers/   (les fichiers joints televerses)
+ExecStart=/usr/bin/python3 /opt/mdp/mdp.py 8001 /opt/mdp
+Environment=MDP_DIR=/opt/mdp
+WorkingDirectory=/opt/mdp
+User=www-data
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWritePaths=/opt/mdp
+
+[Install]
+WantedBy=multi-user.target
