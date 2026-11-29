@@ -246,7 +246,12 @@ PAGE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mots de passe</title>
 <style>
-:root{--bleu:#4f46e5;--fond:#f2f4f8;--carte:#fff;--texte:#1c2130;--texte2:#616a80;--bord:#e4e7ef;--ko:#dc2626;--ombre:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--rayon:14px}
+:root{--bleu:#4f46e5;--fond:#f2f4f8;--carte:#fff;--texte:#1c2130;--texte2:#616a80;--bord:#e4e7ef;--ko:#dc2626;--ombre:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--rayon:14px;--fond-2:#fafbfe;--survol:#f7f8fd;--bord-2:#eef0f6;--lien:#4f46e5;--ok-fond:#dcfce7;--ok-texte:#16a34a;--danger-fond:#fee2e2;--toast-fond:#1c2130;--toast-texte:#fff}
+/* mode sombre : suit la préférence système, sauf choix explicite (bouton 🌙) */
+@media(prefers-color-scheme:dark){
+:root:not([data-theme=clair]){--bleu:#818cf8;--fond:#12141d;--carte:#1c2130;--texte:#e8eaf2;--texte2:#9aa3b8;--bord:#2c3245;--ko:#f87171;--ombre:0 1px 2px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.4);--fond-2:#232839;--survol:#232839;--bord-2:#232839;--lien:#a5b4fc;--ok-fond:#14532d;--ok-texte:#86efac;--danger-fond:#7f1d1d;--toast-fond:#e8eaf2;--toast-texte:#12141d}
+}
+:root[data-theme=sombre]{--bleu:#818cf8;--fond:#12141d;--carte:#1c2130;--texte:#e8eaf2;--texte2:#9aa3b8;--bord:#2c3245;--ko:#f87171;--ombre:0 1px 2px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.4);--fond-2:#232839;--survol:#232839;--bord-2:#232839;--lien:#a5b4fc;--ok-fond:#14532d;--ok-texte:#86efac;--danger-fond:#7f1d1d;--toast-fond:#e8eaf2;--toast-texte:#12141d}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fond);color:var(--texte)}
 header{position:sticky;top:0;z-index:10;background:linear-gradient(135deg,#4338ca,#6d28d9);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;box-shadow:var(--ombre)}
@@ -254,14 +259,14 @@ header h1{font-size:1.05rem;margin:0;flex:1}
 header .nb{font-size:.8rem;opacity:.85}
 button{font:inherit;border:none;border-radius:10px;padding:7px 14px;cursor:pointer;background:var(--bleu);color:#fff;font-weight:600;transition:filter .12s}
 button:hover{filter:brightness(1.08)}
-button.sec{background:#fff;color:var(--texte);border:1px solid var(--bord);box-shadow:var(--ombre)}
-button.danger{background:#fee2e2;color:var(--ko)}
+button.sec{background:var(--carte);color:var(--texte);border:1px solid var(--bord);box-shadow:var(--ombre)}
+button.danger{background:var(--danger-fond);color:var(--ko)}
 main{max-width:960px;margin:0 auto;padding:16px}
 .carte{background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:var(--ombre);overflow:hidden}
 table{width:100%;border-collapse:collapse}
-th{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--texte2);text-align:left;padding:10px 14px;border-bottom:1px solid var(--bord);background:#fafbfe}
-td{padding:9px 14px;border-bottom:1px solid #eef0f6}
-tbody tr:hover td{background:#f7f8fd}
+th{font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--texte2);text-align:left;padding:10px 14px;border-bottom:1px solid var(--bord);background:var(--fond-2)}
+td{padding:9px 14px;border-bottom:1px solid var(--bord-2)}
+tbody tr:hover td{background:var(--survol)}
 td .intitule{font-weight:600;overflow-wrap:anywhere}
 td .actions{white-space:nowrap;text-align:right}
 td .actions button{padding:4px 10px;font-size:.82rem;margin-left:4px}
@@ -273,29 +278,30 @@ td .actions button{padding:4px 10px;font-size:.82rem;margin-left:4px}
 .fermer{position:absolute;top:12px;right:12px;padding:4px 11px;font-size:.95rem}
 label{display:block;margin-bottom:10px}
 label span{display:block;font-size:.75rem;color:var(--texte2);margin-bottom:3px;font-weight:600}
-input,textarea{width:100%;font:inherit;padding:8px 10px;border:1.5px solid var(--bord);border-radius:9px;background:#fff;color:var(--texte)}
+input,textarea{width:100%;font:inherit;padding:8px 10px;border:1.5px solid var(--bord);border-radius:9px;background:var(--carte);color:var(--texte)}
 input:focus,textarea:focus{outline:none;border-color:var(--bleu)}
 textarea{resize:vertical;min-height:64px}
 .modal .pied{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .fiche{display:flex;flex-direction:column;gap:6px}
-.fiche .ligne{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bord);border-radius:10px;background:#fafbfe}
+.fiche .ligne{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bord);border-radius:10px;background:var(--fond-2)}
 .fiche .lib{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--texte2);width:110px;flex-shrink:0;font-weight:600}
 .fiche .val{flex:1;overflow-wrap:anywhere;font-weight:600}
-.fiche .val a{color:var(--bleu);text-decoration:none;font-weight:600}
+.fiche .val a{color:var(--lien);text-decoration:none;font-weight:600}
 .fiche .val a:hover{text-decoration:underline}
 .fiche button{padding:3px 9px;font-size:.78rem}
-.fiche button.copie{background:#dcfce7;color:#16a34a}
+.fiche button.copie{background:var(--ok-fond);color:var(--ok-texte)}
 .mdp{letter-spacing:.18em}
 .recherche{margin-bottom:12px}
-.recherche input{width:100%;font:inherit;padding:10px 14px;border:1.5px solid var(--bord);border-radius:12px;background:#fff;color:var(--texte);box-shadow:var(--ombre)}
+.recherche input{width:100%;font:inherit;padding:10px 14px;border:1.5px solid var(--bord);border-radius:12px;background:var(--carte);color:var(--texte);box-shadow:var(--ombre)}
 .recherche input:focus{outline:none;border-color:var(--bleu)}
-#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:200;background:#1c2130;color:#fff;padding:11px 20px;border-radius:12px;font-size:.9rem;box-shadow:0 8px 24px rgba(15,18,34,.35);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:200;background:var(--toast-fond);color:var(--toast-texte);padding:11px 20px;border-radius:12px;font-size:.9rem;box-shadow:0 8px 24px rgba(15,18,34,.35);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw}
 #toast.visible{opacity:1;transform:translateX(-50%) translateY(-4px)}
 @media(max-width:600px){td .actions button{padding:6px 9px}.fiche .lib{width:88px}}
 </style></head><body>
 <header>
 <h1>🔐 Mots de passe &amp; coordonnées</h1>
 <span class="nb" id="nb"></span>
+<button class="sec" id="btn_theme" title="Basculer mode clair/sombre">🌙</button>
 <button id="btn_nouveau">＋ Nouveau</button>
 </header>
 <main>
@@ -506,6 +512,24 @@ async function suppr(id){
   if(!confirm('Supprimer cet enregistrement (et son fichier joint éventuel) ?'))return;
   try{await apiPost('/api/suppression',{id:id});charger()}catch(e){toast('⚠ '+e.message)}
 }
+// mode clair/sombre : suit le système par défaut, mémorisé si basculé
+function themeActuel(){
+  const t=document.documentElement.getAttribute('data-theme');
+  if(t)return t;
+  return (window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'sombre':'clair';
+}
+function appliquerTheme(){
+  const t=localStorage.getItem('theme');
+  if(t)document.documentElement.setAttribute('data-theme',t);
+  $('btn_theme').textContent=(themeActuel()==='sombre')?'☀️':'🌙';
+}
+$('btn_theme').onclick=function(){
+  const nv=(themeActuel()==='sombre')?'clair':'sombre';
+  document.documentElement.setAttribute('data-theme',nv);
+  localStorage.setItem('theme',nv);
+  $('btn_theme').textContent=(nv==='sombre')?'☀️':'🌙';
+};
+appliquerTheme();
 $('f_recherche').addEventListener('input',function(){clearTimeout(TO);TO=setTimeout(charger,300)});
 $('ap_modifier').onclick=function(){
   if(!COURANT)return;

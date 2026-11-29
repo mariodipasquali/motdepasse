@@ -47,7 +47,10 @@ que pour l'application n°1 (à accepter une fois par appareil).
 - la ligne d'accueil n'affiche que l'**Intitulé** + le bouton 📎 (s'il y a
   un joint) + les trois boutons d'action ;
 - les champs vides de l'aperçu sont affichés « (vide) » sans bouton de
-  copie.
+  copie ;
+- **mode sombre** : suit automatiquement la préférence du système
+  (Paramètres d'affichage) ; le bouton 🌙/☀️ de l'en-tête bascule
+  manuellement, choix mémorisé par navigateur (localStorage).
 
 ## Isolation avec l'application Compte bancaire
 
