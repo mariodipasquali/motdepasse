@@ -360,9 +360,18 @@ async function charger(){
 function telecharger(id){window.open('/api/fichier?id='+id)}
 function voileOn(){ $('voile').style.display='block' }
 function voileOff(){ $('voile').style.display='none'; $('modal_apercu').style.display='none'; $('modal_edit').style.display='none' }
+const LIBELLES={login:'Login',mdp1:'MdP 1',mdp2:'MdP 2',email:'eMail'};
 function copier(txt,lib){
   navigator.clipboard.writeText(txt).then(()=>toast('✔ '+lib+' copié'),()=>toast('✖ Copie impossible'));
 }
+// délégation : les boutons 📋 portent data-copy, la fiche est leur parent
+// commun — aucun code JS n'est généré dans les attributs onclick.
+document.addEventListener('click',function(ev){
+  const b=ev.target.closest('[data-copy]');
+  if(!b||!COURANT)return;
+  const c=b.getAttribute('data-copy');
+  copier(COURANT[c]||'',LIBELLES[c]||c);
+});
 function voirMdp(i){
   REVELE=!REVELE; afficherFiche(COURANT);
 }
@@ -371,16 +380,16 @@ function afficherFiche(r){
   const m2=REVELE?(r.mdp2||'—'):'••••••••';
   const L=[];
   L.push('<div class="ligne"><span class="lib">Intitulé</span><span class="val">'+esc(r.intitule)+'</span></div>');
-  if(r.login) L.push('<div class="ligne"><span class="lib">Login</span><span class="val">'+esc(r.login)+'</span><button class="sec" onclick="copier('+JSON.stringify(r.login)+',\'Login\')">📋</button></div>');
+  if(r.login) L.push('<div class="ligne"><span class="lib">Login</span><span class="val">'+esc(r.login)+'</span><button class="sec" data-copy="login">📋</button></div>');
   if(r.mdp1||r.mdp2){
     L.push('<div class="ligne"><span class="lib">MdP 1</span><span class="val mdp">'+esc(m1)+'</span>'+
-      (r.mdp1?'<button class="sec" onclick="copier('+JSON.stringify(r.mdp1)+',\'MdP 1\')">📋</button>':'')+'</div>');
+      (r.mdp1?'<button class="sec" data-copy="mdp1">📋</button>':'')+'</div>');
     L.push('<div class="ligne"><span class="lib">MdP 2</span><span class="val mdp">'+esc(m2)+'</span>'+
-      (r.mdp2?'<button class="sec" onclick="copier('+JSON.stringify(r.mdp2)+',\'MdP 2\')">📋</button>':'')+'</div>');
+      (r.mdp2?'<button class="sec" data-copy="mdp2">📋</button>':'')+'</div>');
     L.push('<div class="ligne" style="justify-content:flex-end"><button class="sec" onclick="voirMdp()">'+(REVELE?'🙈 Masquer':'👁 Afficher')+'</button></div>');
   }
   if(r.adresse_web) L.push('<div class="ligne"><span class="lib">Adresse web</span><span class="val"><a href="'+esc(lienWeb(r.adresse_web))+'" target="_blank" rel="noopener">'+esc(r.adresse_web)+'</a></span></div>');
-  if(r.email) L.push('<div class="ligne"><span class="lib">eMail</span><span class="val"><a href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a></span><button class="sec" onclick="copier('+JSON.stringify(r.email)+',\'eMail\')">📋</button></div>');
+  if(r.email) L.push('<div class="ligne"><span class="lib">eMail</span><span class="val"><a href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a></span><button class="sec" data-copy="email">📋</button></div>');
   if(r.tel1) L.push('<div class="ligne"><span class="lib">Téléphone 1</span><span class="val"><a href="tel:'+esc(r.tel1.replace(/[^+0-9]/g,''))+'">'+esc(r.tel1)+'</a></span></div>');
   if(r.tel2) L.push('<div class="ligne"><span class="lib">Téléphone 2</span><span class="val"><a href="tel:'+esc(r.tel2.replace(/[^+0-9]/g,''))+'">'+esc(r.tel2)+'</a></span></div>');
   if(r.divers) L.push('<div class="ligne"><span class="lib">Divers</span><span class="val">'+esc(r.divers)+'</span></div>');
