@@ -289,7 +289,7 @@ textarea{resize:vertical;min-height:44px}
 .fiche{display:flex;flex-direction:column;gap:4px}
 .fiche .ligne{display:flex;align-items:center;gap:8px;padding:4px 8px;border:1px solid var(--bord);border-radius:9px;background:var(--fond-2)}
 .fiche .lib{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--texte2);width:110px;flex-shrink:0;font-weight:600}
-.fiche .val{flex:1;overflow-wrap:anywhere;font-weight:600}
+.fiche .val{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600}
 .fiche .val a{color:var(--lien);text-decoration:none;font-weight:600}
 .fiche .val a:hover{text-decoration:underline}
 .fiche button{padding:3px 9px;font-size:.78rem}
@@ -449,7 +449,7 @@ function afficherFiche(r){
   if(r.email) L.push('<div class="ligne"><span class="lib">eMail</span><span class="val"><a href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a></span><button class="sec" data-copy="email">📋</button></div>');
   if(r.tel1) L.push('<div class="ligne"><span class="lib">Téléphone 1</span><span class="val"><a href="tel:'+esc(r.tel1.replace(/[^+0-9]/g,''))+'">'+esc(r.tel1)+'</a></span></div>');
   if(r.tel2) L.push('<div class="ligne"><span class="lib">Téléphone 2</span><span class="val"><a href="tel:'+esc(r.tel2.replace(/[^+0-9]/g,''))+'">'+esc(r.tel2)+'</a></span></div>');
-  if(r.divers) L.push('<div class="ligne"><span class="lib">Divers</span><span class="val">'+esc(r.divers)+'</span></div>');
+  if(r.divers) L.push('<div class="ligne" style="align-items:flex-start"><span class="lib">Divers</span><span class="val" style="white-space:pre-wrap">'+esc(r.divers)+'</span></div>');
   if(r.fichier_nom) L.push('<div class="ligne"><span class="lib">Fichier</span><span class="val"><a href="/api/fichier?id='+r.id+'" download>📎 '+esc(r.fichier_nom)+'</a></span></div>');
   $('fiche').innerHTML=L.join('');
 }
