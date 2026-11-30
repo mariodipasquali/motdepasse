@@ -274,18 +274,18 @@ td .actions button{padding:4px 10px;font-size:.82rem;margin-left:4px}
 td .actions button[title]{padding:4px 9px}
 .vide{text-align:center;color:var(--texte2);padding:32px 10px;font-style:italic}
 #voile{position:fixed;inset:0;background:rgba(15,18,34,.45);backdrop-filter:blur(3px);z-index:99;display:none}
-.modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:100;width:min(560px,95vw);max-height:90vh;overflow-y:auto;background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:0 24px 64px rgba(15,18,34,.35);padding:20px;animation:pop .18s ease-out}
+.modal{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:100;width:min(560px,95vw);max-height:67.5vh;overflow-y:auto;background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:0 24px 64px rgba(15,18,34,.35);padding:14px 16px;animation:pop .18s ease-out}
 @keyframes pop{from{opacity:0;transform:translate(-50%,-48%) scale(.97)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
-.modal h2{margin:0 0 14px;font-size:1.05rem;padding-right:40px}
+.modal h2{margin:0 0 8px;font-size:1.05rem;padding-right:40px}
 .fermer{position:absolute;top:12px;right:12px;padding:4px 11px;font-size:.95rem}
-label{display:block;margin-bottom:10px}
+label{display:block;margin-bottom:6px}
 label span{display:block;font-size:.75rem;color:var(--texte2);margin-bottom:3px;font-weight:600}
-input,textarea{width:100%;font:inherit;padding:8px 10px;border:1.5px solid var(--bord);border-radius:9px;background:var(--carte);color:var(--texte)}
+input,textarea{width:100%;font:inherit;padding:6px 9px;border:1.5px solid var(--bord);border-radius:9px;background:var(--carte);color:var(--texte)}
 input:focus,textarea:focus{outline:none;border-color:var(--bleu)}
-textarea{resize:vertical;min-height:64px}
-.modal .pied{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+textarea{resize:vertical;min-height:48px}
+.modal .pied{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
 .fiche{display:flex;flex-direction:column;gap:6px}
-.fiche .ligne{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bord);border-radius:10px;background:var(--fond-2)}
+.fiche .ligne{display:flex;align-items:center;gap:8px;padding:5px 9px;border:1px solid var(--bord);border-radius:10px;background:var(--fond-2)}
 .fiche .lib{font-size:.72rem;text-transform:uppercase;letter-spacing:.04em;color:var(--texte2);width:110px;flex-shrink:0;font-weight:600}
 .fiche .val{flex:1;overflow-wrap:anywhere;font-weight:600}
 .fiche .val a{color:var(--lien);text-decoration:none;font-weight:600}
