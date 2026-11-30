@@ -245,6 +245,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mots de passe</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>%F0%9F%94%90</text></svg>">
 <style>
 :root{--bleu:#4f46e5;--fond:#f2f4f8;--carte:#fff;--texte:#1c2130;--texte2:#616a80;--bord:#e4e7ef;--ko:#dc2626;--ombre:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--rayon:14px;--fond-2:#fafbfe;--survol:#f7f8fd;--bord-2:#eef0f6;--lien:#4f46e5;--ok-fond:#dcfce7;--ok-texte:#16a34a;--danger-fond:#fee2e2;--toast-fond:#1c2130;--toast-texte:#fff}
 /* mode sombre : suit la préférence système, sauf choix explicite (bouton 🌙) */
