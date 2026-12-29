@@ -304,9 +304,18 @@ def session_ok(handler):
                 return True
     return False
 
+def sur_domaine(handler):
+    """Vrai si la requete arrive via le domaine a passkeys (et non via l'IP)."""
+    hote = (handler.headers.get("Host") or "").split(":")[0].strip().lower()
+    return hote == RP_ID
+
 def acces_donnees(handler):
-    """Donnees accessibles si aucune cle n'est encore configuree (demarrage
-    initial) ou si une session debloquee par passkey est presente."""
+    """Donnees accessibles : via l'IP, Basic Auth seule (comportement
+    historique, jamais soumis aux passkeys) ; via le domaine, si aucune
+    cle n'est encore configuree (demarrage initial) ou si une session
+    debloquee par passkey est presente."""
+    if not sur_domaine(handler):
+        return True
     return nb_passkeys() == 0 or session_ok(handler)
 
 def verifier_client_data(cd_raw, type_attendu, challenge):
@@ -1013,7 +1022,7 @@ async function initCle(){
   CONFIGURE=!!(st&&st.configure);
   SESSION_OK=!!(st&&st.debloque);
   if(SESSION_OK){ouvrirApp();return}
-  if(!CONFIGURE&&!SURDOMAINE){ouvrirApp();return}
+  if(!SURDOMAINE){ouvrirApp();return}
   ecranCle(CONFIGURE?'debloquer':'creer');
 }
 initCle();
@@ -1056,7 +1065,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
             elif u.path == "/api/passkey/status":
                 self._json({"configure": nb_passkeys() > 0,
-                            "debloque": session_ok(self), "rp": RP_ID})
+                            "debloque": session_ok(self), "rp": RP_ID,
+                            "sur_domaine": sur_domaine(self)})
             elif u.path == "/api/passkey/options":
                 obj, code, _ = passkey_options(self, q)
                 self._json(obj, code)

@@ -83,8 +83,10 @@ WebAuthn) : empreinte digitale, Face ID, code d'appareil ou Windows Hello.
 La Basic Auth nginx reste en place devant.
 
 - Disponible **uniquement via `https://mdpmario.duckdns.org`** (les passkeys
-  exigent un nom de domaine ; l'accès par IP ne permet ni création ni
-  déverrouillage) ;
+  exigent un nom de domaine) ;
+- **L'accès par IP (`https://IP-DU-VPS:8443/`) n'est jamais soumis aux
+  passkeys** : il reste protégé par la Basic Auth seule, sur tous les
+  navigateurs, même après la création d'une clé ;
 - À la première visite sur le domaine : bouton « Créer ma clé d'accès » ;
 - Une fois créée, chaque visite demande le déverrouillage biométrique ;
 - La session reste déverrouillée **30 jours** sur l'appareil (cookie
