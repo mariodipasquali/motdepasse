@@ -76,6 +76,41 @@ Arrêt/redémarrage indépendants : `sudo systemctl stop|start|restart mdp`.
   `fichiers/`), téléchargement forcé en pièce jointe (jamais affiché ni
   exécuté par le navigateur).
 
+## Clés d'accès (passkeys)
+
+L'application peut exiger un déverrouillage par **clé d'accès** (passkey
+WebAuthn) : empreinte digitale, Face ID, code d'appareil ou Windows Hello.
+La Basic Auth nginx reste en place devant.
+
+- Disponible **uniquement via `https://mdpmario.duckdns.org`** (les passkeys
+  exigent un nom de domaine ; l'accès par IP ne permet ni création ni
+  déverrouillage) ;
+- À la première visite sur le domaine : bouton « Créer ma clé d'accès » ;
+- Une fois créée, chaque visite demande le déverrouillage biométrique ;
+- La session reste déverrouillée **30 jours** sur l'appareil (cookie
+  `Secure` + `HttpOnly` + `SameSite=Strict`) ;
+- Gestion : bouton 🔑 dans l'en-tête (liste, ajout, suppression des clés) ;
+- Tant qu'aucune clé n'est créée, l'application reste accessible comme
+  avant (derrière la Basic Auth seule).
+
+### En cas de perte de l'appareil
+
+Supprimer toutes les clés enregistrées en SSH sur le VPS :
+
+```bash
+sudo sqlite3 /opt/mdp/mdp.db "DELETE FROM passkeys;"
+```
+
+L'application redevient alors à l'état initial (Basic Auth seule) et une
+nouvelle clé pourra être créée. Note : les sessions déjà déverrouillées
+expirent au redémarrage du service.
+
+### Implémentation
+
+WebAuthn en Python pur (aucune dépendance) : décodeur CBOR, courbe P-256
+pour la vérification ES256, challenges à usage unique (5 min), compteur de
+signatures anti-rejeu, origine et rpId vérifiés (`mdpmario.duckdns.org`).
+
 ## Mise à jour du script
 
 ```bash

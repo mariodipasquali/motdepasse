@@ -33,11 +33,15 @@ Sécurité :
     navigateur).
 """
 
+import base64
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import struct
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qsl, quote
 
@@ -56,6 +60,11 @@ DB_PATH = os.path.join(DOSSIER, "mdp.db")
 DOSSIER_FICHIERS = os.path.join(DOSSIER, "fichiers")
 MAX_TAILLE = 20 * 1024 * 1024   # 20 Mo max par fichier joint
 
+# --- cle d'acces (passkey) : noms de services ---
+RP_ID = "mdpmario.duckdns.org"                    # doit correspondre au domaine reel
+RP_NAME = "Mots de passe & coordonnées"
+ORIGIN = "https://" + RP_ID                        # origine attendue dans les reponses du navigateur
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS enregistrements (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,6 +79,14 @@ CREATE TABLE IF NOT EXISTS enregistrements (
   divers      TEXT,
   fichier     TEXT,   -- nom du fichier tel que stocke sur le disque
   fichier_nom TEXT    -- nom d'origine, pour le telechargement
+);
+CREATE TABLE IF NOT EXISTS passkeys (
+  id        TEXT PRIMARY KEY,   -- credential id en base64url
+  nom       TEXT,
+  cle_x     BLOB NOT NULL,      -- coordonnees de la cle publique EC P-256
+  cle_y     BLOB NOT NULL,
+  compteur  INTEGER NOT NULL DEFAULT 0,
+  cree      TEXT NOT NULL
 );
 """
 
@@ -110,6 +127,327 @@ def champ(body, cle, obligatoire=False):
     if obligatoire and not v:
         raise ValueError(f"le champ « {cle} » est obligatoire")
     return v or None
+
+# ------------------------------------------------- cles d'acces (passkey/WebAuthn)
+
+def b64u_encode(b):
+    return base64.urlsafe_b64encode(b).decode("ascii").rstrip("=")
+
+def b64u_decode(s):
+    s = str(s)
+    s += "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s.encode("ascii"))
+
+def cbor_decode(b, i=0):
+    """Decodeur CBOR minimal (unsigned/negatif, octets, texte, listes, cartes,
+    tags ignores, valeurs simples). Suffisant pour WebAuthn."""
+    if i >= len(b):
+        raise ValueError("CBOR tronque")
+    ib = b[i]; mt = ib >> 5; ai = ib & 31; i += 1
+    raw = b""
+    if ai < 24:
+        n = ai
+    elif ai == 24: n = b[i]; raw = b[i:i+1]; i += 1
+    elif ai == 25: n = int.from_bytes(b[i:i+2], "big"); raw = b[i:i+2]; i += 2
+    elif ai == 26: n = int.from_bytes(b[i:i+4], "big"); raw = b[i:i+4]; i += 4
+    elif ai == 27: n = int.from_bytes(b[i:i+8], "big"); raw = b[i:i+8]; i += 8
+    elif ai == 31: raise ValueError("CBOR indefini non supporte")
+    else: raise ValueError("CBOR invalide")
+    if mt == 7:
+        if ai == 20: return False, i
+        if ai == 21: return True, i
+        if ai in (22, 23): return None, i
+        if ai in (25, 26, 27):
+            return struct.unpack({25: ">e", 26: ">f", 27: ">d"}[ai], raw)[0], i
+        raise ValueError("valeur CBOR simple non supportee")
+    if mt == 0: return n, i
+    if mt == 1: return -1 - n, i
+    if mt == 2: return b[i:i+n], i + n
+    if mt == 3: return b[i:i+n].decode("utf-8"), i + n
+    if mt == 4:
+        out = []
+        for _ in range(n):
+            v, i = cbor_decode(b, i); out.append(v)
+        return out, i
+    if mt == 5:
+        out = {}
+        for _ in range(n):
+            k, i = cbor_decode(b, i)
+            v, i = cbor_decode(b, i)
+            out[k] = v
+        return out, i
+    if mt == 6:
+        v, i = cbor_decode(b, i); return v, i
+    raise ValueError("CBOR non supporte")
+
+# courbe P-256 (affine, Python pur) pour la verification des signatures ES256
+_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+_G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+def _ec_add(P1, P2):
+    if P1 is None: return P2
+    if P2 is None: return P1
+    x1, y1 = P1; x2, y2 = P2
+    if x1 == x2:
+        if (y1 + y2) % _P == 0: return None
+        lam = (3*x1*x1 - 3) * pow(2*y1 % _P, _P - 2, _P) % _P
+    else:
+        lam = (y2 - y1) * pow((x2 - x1) % _P, _P - 2, _P) % _P
+    x3 = (lam*lam - x1 - x2) % _P
+    y3 = (lam*(x1 - x3) - y1) % _P
+    return (x3, y3)
+
+def _ec_mul(k, P):
+    R = None
+    while k:
+        if k & 1: R = _ec_add(R, P)
+        P = _ec_add(P, P)
+        k >>= 1
+    return R
+
+def _der_ecdsa(sig):
+    """Decode une signature ECDSA encodee en DER : SEQUENCE{INTEGER r, INTEGER s}."""
+    if len(sig) < 8 or sig[0] != 0x30 or sig[1] != len(sig) - 2:
+        raise ValueError("signature DER invalide")
+    i = 2
+    def entier():
+        nonlocal i
+        if sig[i] != 0x02: raise ValueError("signature DER invalide")
+        ln = sig[i+1]
+        v = int.from_bytes(sig[i+2:i+2+ln], "big")
+        i += 2 + ln
+        return v
+    r = entier(); s = entier()
+    if i != len(sig): raise ValueError("signature DER invalide")
+    return r, s
+
+def ecdsa_p256_verifier(x, y):
+    """Retourne une fonction verifier(digest, signature_der) -> bool."""
+    Q = (x % _P, y % _P)
+    def verifier(digest, sig):
+        try:
+            r, s = _der_ecdsa(sig)
+        except (ValueError, IndexError):
+            return False
+        if not (1 <= r < _N and 1 <= s < _N): return False
+        e = int.from_bytes(digest, "big") % _N
+        w = pow(s, _N - 2, _N)
+        R = _ec_add(_ec_mul(e * w % _N, _G), _ec_mul(r * w % _N, Q))
+        return R is not None and R[0] % _N == r
+    return verifier
+
+def cose_vers_point(cle):
+    """Extrait (x, y) d'une cle publique COSE ES256 (kty=EC2, crv=P-256, alg=-7)."""
+    if not isinstance(cle, dict) or cle.get(1) != 2 or cle.get(3) != -7 or cle.get(-1) != 1:
+        raise ValueError("cle publique non supportee (EC2/P-256/ES256 attendue)")
+    x, y = cle.get(-2), cle.get(-3)
+    if not isinstance(x, bytes) or not isinstance(y, bytes) or len(x) != 32 or len(y) != 32:
+        raise ValueError("coordonnees de cle publiques invalides")
+    return int.from_bytes(x, "big"), int.from_bytes(y, "big")
+
+def parse_authdata(ad):
+    """authenticatorData -> (rpIdHash, flags, compteur, credential|None)."""
+    if not isinstance(ad, (bytes, bytearray)) or len(ad) < 37:
+        raise ValueError("authenticatorData trop court")
+    ad = bytes(ad)
+    rp_hash, flags = ad[:32], ad[32]
+    compteur = int.from_bytes(ad[33:37], "big")
+    i = 37
+    cred = None
+    if flags & 0x40:                       # attested credential data
+        if len(ad) < i + 18: raise ValueError("authenticatorData tronque")
+        i += 16                            # aaguid (non exploite)
+        ln = int.from_bytes(ad[i:i+2], "big"); i += 2
+        cred_id = ad[i:i+ln]; i += ln
+        cle, i = cbor_decode(ad, i)
+        cred = (cred_id, cle)
+    return rp_hash, flags, compteur, cred
+
+CHALLENGES = {}
+CHALLENGE_DUREE = 300          # 5 minutes
+SESSIONS = {}
+SESSION_DUREE = 30 * 24 * 3600 # 30 jours
+
+def nouveau_challenge():
+    maintenant = time.time()
+    for c in [c for c, e in CHALLENGES.items() if e < maintenant]:
+        CHALLENGES.pop(c, None)
+    ch = b64u_encode(os.urandom(32))
+    CHALLENGES[ch] = maintenant + CHALLENGE_DUREE
+    return ch
+
+def consommer_challenge(ch):
+    exp = CHALLENGES.pop(str(ch), None)
+    if exp is None or exp < time.time():
+        raise ValueError("challenge expire ou inconnu — rechargez la page")
+
+def creer_session():
+    token = b64u_encode(os.urandom(32))
+    SESSIONS[token] = time.time() + SESSION_DUREE
+    return token
+
+def nb_passkeys():
+    db = get_db()
+    try:
+        return db.execute("SELECT COUNT(*) FROM passkeys").fetchone()[0]
+    finally:
+        db.close()
+
+def session_ok(handler):
+    for part in (handler.headers.get("Cookie") or "").split(";"):
+        part = part.strip()
+        if part.startswith("mdp_sk="):
+            exp = SESSIONS.get(part[7:])
+            if exp and exp > time.time():
+                return True
+    return False
+
+def acces_donnees(handler):
+    """Donnees accessibles si aucune cle n'est encore configuree (demarrage
+    initial) ou si une session debloquee par passkey est presente."""
+    return nb_passkeys() == 0 or session_ok(handler)
+
+def verifier_client_data(cd_raw, type_attendu, challenge):
+    try:
+        client = json.loads(cd_raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("clientDataJSON illisible")
+    if client.get("type") != type_attendu:
+        raise ValueError("type de reponse inattendu")
+    if client.get("origin") != ORIGIN:
+        raise ValueError("origine inattendue : " + str(client.get("origin")))
+    if client.get("challenge") != challenge:
+        raise ValueError("challenge non concordant")
+    return client
+
+def verifier_flags_authdata(rp_hash, flags):
+    if rp_hash != hashlib.sha256(RP_ID.encode()).digest():
+        raise ValueError("identifiant de site (rpId) inattendu")
+    if not flags & 0x01:
+        raise ValueError("presence de l'utilisateur non prouvee")
+    if not flags & 0x04:
+        raise ValueError("verification utilisateur (biometrie/PIN) manquante")
+
+def passkey_options(handler, q):
+    mode = q.get("mode") or "auth"
+    n = nb_passkeys()
+    if mode == "register":
+        if n > 0 and not session_ok(handler):
+            return {"error": "verrouille"}, 401, None
+        ch = nouveau_challenge()
+        db = get_db()
+        try:
+            exister = [{"type": "public-key", "id": r[0]}
+                       for r in db.execute("SELECT id FROM passkeys")]
+        finally:
+            db.close()
+        opts = {"mode": "register",
+                "rp": {"id": RP_ID, "name": RP_NAME},
+                "user": {"id": b64u_encode(b"mario-mdp"), "name": "mario",
+                         "displayName": "Mots de passe"},
+                "challenge": ch,
+                "pubKeyCredParams": [{"type": "public-key", "alg": -7}],
+                "timeout": 180000, "attestation": "none",
+                "excludeCredentials": exister,
+                "authenticatorSelection": {"residentKey": "preferred",
+                                           "userVerification": "required"}}
+        return opts, 200, None
+    if n == 0:
+        raise ValueError("aucune cle d'acces n'est encore configuree")
+    ch = nouveau_challenge()
+    return {"mode": "auth", "challenge": ch, "rpId": RP_ID,
+            "timeout": 180000, "userVerification": "required",
+            "allowCredentials": []}, 200, None
+
+def passkey_register(handler, body):
+    ch = str(body.get("challenge") or "")
+    consommer_challenge(ch)
+    resp = body.get("response") or {}
+    cd_raw = b64u_decode(resp.get("clientDataJSON") or "")
+    att_raw = b64u_decode(resp.get("attestationObject") or "")
+    verifier_client_data(cd_raw, "webauthn.create", ch)
+    obj, _ = cbor_decode(att_raw)
+    rp_hash, flags, compteur, cred = parse_authdata(obj.get("authData"))
+    verifier_flags_authdata(rp_hash, flags)
+    if cred is None:
+        raise ValueError("aucune cle dans la reponse de l'authentificateur")
+    cred_id, cose = cred
+    if b64u_encode(cred_id) != str(body.get("id") or ""):
+        raise ValueError("identifiant de cle non concordant")
+    x, y = cose_vers_point(cose)
+    cred_txt = b64u_encode(cred_id)
+    db = get_db()
+    try:
+        if db.execute("SELECT 1 FROM passkeys WHERE id=?", (cred_txt,)).fetchone():
+            raise ValueError("cette cle est deja enregistree")
+        db.execute("INSERT INTO passkeys(id, nom, cle_x, cle_y, compteur, cree) VALUES (?,?,?,?,?,?)",
+                   (cred_txt, "Cle du " + time.strftime("%d/%m/%Y %H:%M"),
+                    x.to_bytes(32, "big"), y.to_bytes(32, "big"), compteur,
+                    time.strftime("%Y-%m-%d %H:%M")))
+        db.commit()
+    finally:
+        db.close()
+    return {"ok": True}, 200, creer_session()
+
+def passkey_verify(handler, body):
+    ch = str(body.get("challenge") or "")
+    consommer_challenge(ch)
+    cred_txt = str(body.get("id") or "")
+    db = get_db()
+    try:
+        row = db.execute("SELECT * FROM passkeys WHERE id=?", (cred_txt,)).fetchone()
+    finally:
+        db.close()
+    if row is None:
+        raise ValueError("cle inconnue")
+    resp = body.get("response") or {}
+    cd_raw = b64u_decode(resp.get("clientDataJSON") or "")
+    verifier_client_data(cd_raw, "webauthn.get", ch)
+    ad = b64u_decode(resp.get("authenticatorData") or "")
+    sig = b64u_decode(resp.get("signature") or "")
+    rp_hash, flags, compteur, _ = parse_authdata(ad)
+    verifier_flags_authdata(rp_hash, flags)
+    ancien = row["compteur"]
+    if not (compteur == 0 and ancien == 0) and compteur <= ancien:
+        raise ValueError("compteur de signature suspect (rejeu ?)")
+    # message signe selon WebAuthn : authenticatorData || SHA-256(clientDataJSON)
+    digest = hashlib.sha256(ad + hashlib.sha256(cd_raw).digest()).digest()
+    verifier = ecdsa_p256_verifier(int.from_bytes(row["cle_x"], "big"),
+                                   int.from_bytes(row["cle_y"], "big"))
+    if not verifier(digest, sig):
+        raise ValueError("signature invalide")
+    db = get_db()
+    try:
+        db.execute("UPDATE passkeys SET compteur=? WHERE id=?", (compteur, cred_txt))
+        db.commit()
+    finally:
+        db.close()
+    return {"ok": True}, 200, creer_session()
+
+def passkey_liste(handler):
+    if not session_ok(handler):
+        return {"error": "verrouille"}, 401
+    db = get_db()
+    try:
+        cles = [{"id": r["id"], "nom": r["nom"], "cree": r["cree"]}
+                for r in db.execute("SELECT id, nom, cree FROM passkeys ORDER BY cree")]
+    finally:
+        db.close()
+    return {"cles": cles}, 200
+
+def passkey_suppr(handler, body):
+    if not session_ok(handler):
+        return {"error": "verrouille"}, 401, None
+    cred_txt = str(body.get("id") or "")
+    db = get_db()
+    try:
+        db.execute("DELETE FROM passkeys WHERE id=?", (cred_txt,))
+        db.commit()
+    finally:
+        db.close()
+    return {"ok": True}, 200, None
 
 # ---------------------------------------------------------------- API
 def api_liste(q):
@@ -301,11 +639,21 @@ textarea{resize:vertical;min-height:44px}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:200;background:var(--toast-fond);color:var(--toast-texte);padding:11px 20px;border-radius:12px;font-size:.9rem;box-shadow:0 8px 24px rgba(15,18,34,.35);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw}
 #toast.visible{opacity:1;transform:translateX(-50%) translateY(-4px)}
 @media(max-width:600px){td .actions button{padding:6px 9px}.fiche .lib{width:88px}}
+#ecran_cle{position:fixed;inset:0;z-index:400;background:var(--fond);display:none;align-items:center;justify-content:center}
+#ecran_cle .boite{max-width:430px;width:92vw;background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:var(--ombre);padding:26px 22px;text-align:center}
+#ecran_cle h2{margin:0 0 10px}
+#ecran_cle p{margin:0;color:var(--texte2);font-size:.92rem;line-height:1.5}
+#btn_cle{width:100%;margin-top:16px;padding:11px;font-size:.95rem}
+#btn_cle_plus_tard{width:100%;margin-top:8px;display:none}
+#cle_msg{margin-top:10px;color:var(--ko);font-size:.88rem;min-height:1.3em;overflow-wrap:anywhere}
+.gcrow{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bord);border-radius:10px;background:var(--fond-2);font-size:.86rem}
+.gcrow .nom{flex:1;overflow-wrap:anywhere;font-weight:600}
 </style></head><body>
 <header>
 <h1>🔐 Mots de passe &amp; coordonnées</h1>
 <span class="nb" id="nb"></span>
 <button class="sec" id="btn_theme" title="Basculer mode clair/sombre">🌙</button>
+<button class="sec" id="btn_gest" style="display:none" title="Clés d'accès (passkeys)">🔑</button>
 <button id="btn_nouveau">＋ Nouveau</button>
 </header>
 <main>
@@ -359,6 +707,23 @@ textarea{resize:vertical;min-height:44px}
 </form>
 </section>
 
+<section id="ecran_cle">
+<div class="boite">
+<h2>🔑 Accès protégé</h2>
+<p id="cle_texte"></p>
+<button id="btn_cle">🔓 Déverrouiller</button>
+<button id="btn_cle_plus_tard" class="sec">Continuer sans clé</button>
+<div id="cle_msg"></div>
+</div>
+</section>
+
+<section class="modal" id="modal_cles" style="display:none">
+<button class="danger fermer" id="gc_fermer">✕</button>
+<h2>🔑 Clés d'accès</h2>
+<div id="gc_liste" class="fiche"></div>
+<div class="pied"><button type="button" id="gc_ajouter">＋ Ajouter une clé</button></div>
+</section>
+
 <script>
 const $=id=>document.getElementById(id);
 let EDIT_ID=null, COURANT=null, REVELE=false;
@@ -394,7 +759,7 @@ async function charger(){
 }
 function telecharger(id){window.open('/api/fichier?id='+id)}
 function voileOn(){ $('voile').style.display='block' }
-function voileOff(){ $('voile').style.display='none'; $('modal_apercu').style.display='none'; $('modal_edit').style.display='none' }
+function voileOff(){ $('voile').style.display='none'; $('modal_apercu').style.display='none'; $('modal_edit').style.display='none'; $('modal_cles').style.display='none' }
 const LIBELLES={login:'Login',mdp1:'MdP 1',mdp2:'MdP 2',email:'eMail'};
 function copier(txt,lib){
   const ok=function(){toast('✔ '+lib+' copié dans le presse-papiers')};
@@ -557,7 +922,101 @@ $('ap_fermer').onclick=voileOff;
 $('ed_fermer').onclick=voileOff;
 $('voile').onclick=voileOff;
 $('form_edit').onsubmit=enregistrer;
-charger();
+// ---- cle d'acces (passkey / WebAuthn) ----
+const DOMAINE_CLE='mdpmario.duckdns.org';
+const SURDOMAINE=location.hostname===DOMAINE_CLE;
+let SESSION_OK=false, CONFIGURE=false, MODE_CLE='debloquer';
+function b64uEnc(buf){const b=new Uint8Array(buf);let s='';for(let i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).split('+').join('-').split('/').join('_').split('=').join('')}
+function b64uDec(s){s=s.split('-').join('+').split('_').join('/');while(s.length%4)s+='=';const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
+function cleMsg(m){$('cle_msg').textContent=m}
+function ecranCle(mode){
+  MODE_CLE=mode;
+  $('btn_cle').textContent=mode==='creer'?"🔑 Créer ma clé d'accès":'🔓 Déverrouiller';
+  $('cle_texte').textContent=mode==='creer'
+    ?"Première visite : créez une clé d'accès (empreinte, Face ID ou code de l'appareil). L'appareil restera déverrouillé 30 jours."
+    :"Cette application est protégée par une clé d'accès. Déverrouillez avec votre empreinte, Face ID ou code de l'appareil.";
+  $('btn_cle_plus_tard').style.display=mode==='creer'?'block':'none';
+  $('ecran_cle').style.display='flex';
+}
+function ouvrirApp(){ $('ecran_cle').style.display='none'; $('btn_gest').style.display='inline-block'; charger() }
+async function creerCle(){
+  cleMsg('');
+  if(!SURDOMAINE){cleMsg("La clé d'accès n'est disponible que via https://"+DOMAINE_CLE);return}
+  if(!window.PublicKeyCredential){cleMsg("Ce navigateur ne gère pas les clés d'accès");return}
+  try{
+    const r0=await fetch('/api/passkey/options?mode=register');
+    const opt=await r0.json();
+    if(!r0.ok){cleMsg(opt.error||'erreur');return}
+    const cred=await navigator.credentials.create({publicKey:{
+      challenge:b64uDec(opt.challenge),
+      rp:opt.rp,
+      user:{id:b64uDec(opt.user.id),name:opt.user.name,displayName:opt.user.displayName},
+      pubKeyCredParams:opt.pubKeyCredParams,
+      timeout:opt.timeout,
+      attestation:opt.attestation,
+      excludeCredentials:opt.excludeCredentials,
+      authenticatorSelection:opt.authenticatorSelection}});
+    const corps={id:cred.id,rawId:b64uEnc(cred.rawId),type:cred.type,challenge:opt.challenge,
+      response:{clientDataJSON:b64uEnc(cred.response.clientDataJSON),
+                attestationObject:b64uEnc(cred.response.attestationObject)}};
+    const r=await fetch('/api/passkey/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corps)});
+    const d=await r.json();
+    if(!r.ok){cleMsg(d.error||'erreur');return}
+    SESSION_OK=true;CONFIGURE=true;ouvrirApp();
+    if($('modal_cles').style.display==='block')listerCles();
+  }catch(e){cleMsg("Création annulée ou impossible : "+(e.message||e))}
+}
+async function debloquer(){
+  cleMsg('');
+  if(!SURDOMAINE){cleMsg("Ouvrez https://"+DOMAINE_CLE+" pour déverrouiller (les clés d'accès exigent un nom de domaine)");return}
+  try{
+    const r0=await fetch('/api/passkey/options?mode=auth');
+    const opt=await r0.json();
+    if(!r0.ok){cleMsg(opt.error||'erreur');return}
+    const cred=await navigator.credentials.get({publicKey:{
+      challenge:b64uDec(opt.challenge),
+      rpId:opt.rpId,
+      timeout:opt.timeout,
+      userVerification:opt.userVerification,
+      allowCredentials:opt.allowCredentials}});
+    const corps={id:cred.id,rawId:b64uEnc(cred.rawId),type:cred.type,challenge:opt.challenge,
+      response:{clientDataJSON:b64uEnc(cred.response.clientDataJSON),
+                authenticatorData:b64uEnc(cred.response.authenticatorData),
+                signature:b64uEnc(cred.response.signature)}};
+    const r=await fetch('/api/passkey/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corps)});
+    const d=await r.json();
+    if(!r.ok){cleMsg(d.error||'erreur');return}
+    SESSION_OK=true;ouvrirApp();
+  }catch(e){cleMsg("Déverrouillage annulé ou impossible : "+(e.message||e))}
+}
+$('btn_cle').onclick=()=>{MODE_CLE==='creer'?creerCle():debloquer()};
+$('btn_cle_plus_tard').onclick=()=>{SESSION_OK=false;ouvrirApp()};
+async function listerCles(){
+  const r=await fetch('/api/passkey/list');
+  const d=await r.json();
+  if(!r.ok){toast('⚠ '+(d.error||'erreur'));return}
+  const liste=d.cles||[];
+  $('gc_liste').innerHTML=liste.map(c=>'<div class="gcrow"><span class="nom">'+esc(c.nom||c.id)+'</span><span style="color:var(--texte2);font-size:.72rem;white-space:nowrap">'+esc(c.cree||'')+'</span><button class="danger" data-delcle="'+esc(c.id)+'" title="Supprimer">✕</button></div>').join('')||'<span style="color:var(--texte2)">Aucune clé enregistrée</span>';
+}
+$('gc_liste').addEventListener('click',async ev=>{
+  const btn=ev.target.closest('[data-delcle]');
+  if(!btn)return;
+  await fetch('/api/passkey/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:btn.dataset.delcle})});
+  listerCles();
+});
+$('gc_fermer').onclick=voileOff;
+$('btn_gest').onclick=()=>{$('modal_cles').style.display='block';$('voile').style.display='block';listerCles()};
+$('gc_ajouter').onclick=creerCle;
+async function initCle(){
+  let st=null;
+  try{st=await(await fetch('/api/passkey/status')).json()}catch(e){}
+  CONFIGURE=!!(st&&st.configure);
+  SESSION_OK=!!(st&&st.debloque);
+  if(SESSION_OK){ouvrirApp();return}
+  if(!CONFIGURE&&!SURDOMAINE){ouvrirApp();return}
+  ecranCle(CONFIGURE?'debloquer':'creer');
+}
+initCle();
 </script></body></html>"""
 
 # ---------------------------------------------------------------- serveur
@@ -568,6 +1027,18 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json_session(self, obj, token):
+        """Reponse JSON + cookie de session debloquee (30 jours)."""
+        data = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Set-Cookie",
+                         "mdp_sk=" + token + "; Path=/; HttpOnly; Secure; "
+                         "SameSite=Strict; Max-Age=2592000")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -583,11 +1054,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif u.path == "/api/passkey/status":
+                self._json({"configure": nb_passkeys() > 0,
+                            "debloque": session_ok(self), "rp": RP_ID})
+            elif u.path == "/api/passkey/options":
+                obj, code, _ = passkey_options(self, q)
+                self._json(obj, code)
+            elif u.path == "/api/passkey/list":
+                obj, code = passkey_liste(self)
+                self._json(obj, code)
             elif u.path == "/api/data":
+                if not acces_donnees(self):
+                    self._json({"error": "verrouille"}, 401); return
                 self._json(api_liste(q))
             elif u.path == "/api/record":
+                if not acces_donnees(self):
+                    self._json({"error": "verrouille"}, 401); return
                 self._json(api_record(q))
             elif u.path == "/api/fichier":
+                if not acces_donnees(self):
+                    self._json({"error": "verrouille"}, 401); return
                 rec = api_record(q)
                 if not rec["fichier"]:
                     self.send_error(404); return
@@ -624,7 +1110,32 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "corps trop volumineux"}, 413); return
         corps = self.rfile.read(length)
         try:
-            if u.path == "/api/fichier":
+            if u.path == "/api/passkey/register":
+                try:
+                    body = json.loads(corps or b"{}")
+                except ValueError:
+                    body = {}
+                obj, code, token = passkey_register(self, body)
+                if token: self._json_session(obj, token)
+                else: self._json(obj, code)
+            elif u.path == "/api/passkey/verify":
+                try:
+                    body = json.loads(corps or b"{}")
+                except ValueError:
+                    body = {}
+                obj, code, token = passkey_verify(self, body)
+                if token: self._json_session(obj, token)
+                else: self._json(obj, code)
+            elif u.path == "/api/passkey/delete":
+                try:
+                    body = json.loads(corps or b"{}")
+                except ValueError:
+                    body = {}
+                obj, code, _ = passkey_suppr(self, body)
+                self._json(obj, code)
+            elif u.path == "/api/fichier":
+                if not acces_donnees(self):
+                    self._json({"error": "verrouille"}, 401); return
                 self._json(api_upload_fichier(self, q, corps))
             else:
                 if not u.path.startswith("/api/"):
@@ -638,6 +1149,8 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/modification": api_modification,
                     "/api/suppression": api_suppression,
                 }.get(u.path)
+                if action is not None and not acces_donnees(self):
+                    self._json({"error": "verrouille"}, 401); return
                 if action is None:
                     self.send_error(404); return
                 self._json(action(body))
