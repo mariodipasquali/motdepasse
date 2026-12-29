@@ -963,7 +963,7 @@ async function creerCle(){
       pubKeyCredParams:opt.pubKeyCredParams,
       timeout:opt.timeout,
       attestation:opt.attestation,
-      excludeCredentials:opt.excludeCredentials,
+      excludeCredentials:(opt.excludeCredentials||[]).map(c=>({type:c.type,id:b64uDec(c.id)})),
       authenticatorSelection:opt.authenticatorSelection}});
     const corps={id:cred.id,rawId:b64uEnc(cred.rawId),type:cred.type,challenge:opt.challenge,
       response:{clientDataJSON:b64uEnc(cred.response.clientDataJSON),
