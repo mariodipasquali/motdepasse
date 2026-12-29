@@ -35,6 +35,7 @@ Sécurité :
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -87,6 +88,11 @@ CREATE TABLE IF NOT EXISTS passkeys (
   cle_y     BLOB NOT NULL,
   compteur  INTEGER NOT NULL DEFAULT 0,
   cree      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS totp (
+  id     INTEGER PRIMARY KEY CHECK (id = 1),
+  secret TEXT NOT NULL,         -- cle partagee en base32 (RFC 6238)
+  cree   TEXT NOT NULL
 );
 """
 
@@ -309,14 +315,133 @@ def sur_domaine(handler):
     hote = (handler.headers.get("Host") or "").split(":")[0].strip().lower()
     return hote == RP_ID
 
+# ---- code TOTP (seconde protection de l'acces par IP, RFC 6238) ----
+
+TOTP_COOKIE = "mdp_tp"
+TOTP_DUREE = 30 * 24 * 3600
+TOTP_SESSIONS = {}
+
+def totp_secret():
+    db = get_db()
+    try:
+        r = db.execute("SELECT secret FROM totp WHERE id=1").fetchone()
+        return r[0] if r else None
+    finally:
+        db.close()
+
+def totp_configure():
+    return totp_secret() is not None
+
+def b32_propre(s):
+    return (s or "").strip().replace(" ", "").replace("-", "").upper()
+
+def b32_decode(s):
+    s = b32_propre(s)
+    return base64.b32decode(s + "=" * ((8 - len(s) % 8) % 8))
+
+def code_totp(secret_b32, t=None):
+    """Code a 6 chiffres pour l'instant t (defaut : maintenant)."""
+    if t is None:
+        t = time.time()
+    mac = hmac.new(b32_decode(secret_b32), struct.pack(">Q", int(t // 30)),
+                   hashlib.sha1).digest()
+    d = mac[19] & 0x0F
+    n = struct.unpack(">I", mac[d:d + 4])[0] & 0x7FFFFFFF
+    return "%06d" % (n % 1000000)
+
+def verifier_code_totp(secret_b32, code, fenetre=1):
+    """Accepte le code courant et ceux des periodes voisines (horloge)."""
+    code = (code or "").strip()
+    maintenant = time.time()
+    return any(hmac.compare_digest(code_totp(secret_b32, maintenant + d * 30), code)
+               for d in (-fenetre, 0, fenetre))
+
+def session_ip_ok(handler):
+    """Session 30 jours obtenue en donnant un code TOTP valide (acces IP)."""
+    prefixe = TOTP_COOKIE + "="
+    for part in (handler.headers.get("Cookie") or "").split(";"):
+        part = part.strip()
+        if part.startswith(prefixe):
+            exp = TOTP_SESSIONS.get(part[len(prefixe):])
+            if exp and exp > time.time():
+                return True
+    return False
+
+def totp_acces(handler):
+    """Acces via l'IP : libre tant qu'aucun code TOTP n'est configure,
+    sinon session 30 jours obtenue en donnant un code valide."""
+    return not totp_configure() or session_ip_ok(handler)
+
 def acces_donnees(handler):
-    """Donnees accessibles : via l'IP, Basic Auth seule (comportement
-    historique, jamais soumis aux passkeys) ; via le domaine, si aucune
-    cle n'est encore configuree (demarrage initial) ou si une session
-    debloquee par passkey est presente."""
+    """Donnees accessibles : via le domaine, si aucune cle n'est encore
+    configuree (demarrage initial) ou si une session debloquee par passkey
+    est presente ; via l'IP, si aucun code TOTP n'est configure ou si une
+    session TOTP valide est presente (la Basic Auth nginx reste en place
+    devant dans tous les cas)."""
     if not sur_domaine(handler):
-        return True
+        return totp_acces(handler)
     return nb_passkeys() == 0 or session_ok(handler)
+
+def totp_nouveau(handler):
+    """Genere un secret a faire scanner/saisir dans l'appli d'authentification.
+    Rien n'est enregistre tant que l'activation n'est pas confirmee par code."""
+    if totp_configure() and not (session_ip_ok(handler) or session_ok(handler)):
+        return {"error": "verrouille"}, 401
+    secret = base64.b32encode(os.urandom(20)).decode("ascii")
+    return {"secret": secret}, 200
+
+def totp_activer(handler, body):
+    """Enregistre le secret TOTP apres preuve par un code valide."""
+    secret = b32_propre(str(body.get("secret") or ""))
+    code = str(body.get("code") or "")
+    if not secret or not code:
+        return {"error": "secret et code requis"}, 400, None
+    try:
+        b32_decode(secret)
+    except Exception:
+        return {"error": "secret invalide (base32 attendu)"}, 400, None
+    if totp_configure() and not (session_ip_ok(handler) or session_ok(handler)):
+        return {"error": "verrouille"}, 401, None
+    if not verifier_code_totp(secret, code):
+        return {"error": "code incorrect — reessayez"}, 400, None
+    db = get_db()
+    try:
+        db.execute("INSERT OR REPLACE INTO totp(id, secret, cree) VALUES (1, ?, ?)",
+                   (secret, time.strftime("%d/%m/%Y %H:%M")))
+        db.commit()
+    finally:
+        db.close()
+    return {"ok": True}, 200, creer_session_ip()
+
+def totp_verifier(handler, body):
+    secret = totp_secret()
+    if secret is None:
+        return {"error": "aucun code TOTP configure"}, 400, None
+    if not verifier_code_totp(secret, str(body.get("code") or "")):
+        return {"error": "code incorrect"}, 401, None
+    return {"ok": True}, 200, creer_session_ip()
+
+def totp_suppr(handler, body):
+    """Desactive le code TOTP (session TOTP ou passkey valide requise."""
+    if not (session_ip_ok(handler) or session_ok(handler)):
+        return {"error": "verrouille"}, 401, None
+    db = get_db()
+    try:
+        db.execute("DELETE FROM totp")
+        db.commit()
+    finally:
+        db.close()
+    return {"ok": True}, 200, None
+
+def totp_statut(handler):
+    return {"configure": totp_configure(),
+            "debloque": session_ip_ok(handler),
+            "sur_domaine": sur_domaine(handler)}
+
+def creer_session_ip():
+    token = b64u_encode(os.urandom(32))
+    TOTP_SESSIONS[token] = time.time() + TOTP_DUREE
+    return token
 
 def verifier_client_data(cd_raw, type_attendu, challenge):
     try:
@@ -655,6 +780,13 @@ textarea{resize:vertical;min-height:44px}
 #btn_cle{width:100%;margin-top:16px;padding:11px;font-size:.95rem}
 #btn_cle_plus_tard{width:100%;margin-top:8px;display:none}
 #cle_msg{margin-top:10px;color:var(--ko);font-size:.88rem;min-height:1.3em;overflow-wrap:anywhere}
+#ecran_totp{position:fixed;inset:0;z-index:400;background:var(--fond);display:none;align-items:center;justify-content:center}
+#ecran_totp .boite{max-width:430px;width:92vw;background:var(--carte);border:1px solid var(--bord);border-radius:var(--rayon);box-shadow:var(--ombre);padding:26px 22px;text-align:center}
+#ecran_totp h2{margin:0 0 10px}
+#ecran_totp p{margin:0;color:var(--texte2);font-size:.92rem;line-height:1.5}
+#totp_code{width:100%;margin-top:16px;padding:11px;font-size:1.15rem;text-align:center;letter-spacing:8px;border:1px solid var(--bord);border-radius:8px;background:var(--fond);color:var(--texte)}
+#totp_valider{width:100%;margin-top:10px;padding:11px;font-size:.95rem}
+#totp_msg{margin-top:10px;color:var(--ko);font-size:.88rem;min-height:1.3em;overflow-wrap:anywhere}
 .gcrow{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--bord);border-radius:10px;background:var(--fond-2);font-size:.86rem}
 .gcrow .nom{flex:1;overflow-wrap:anywhere;font-weight:600}
 </style></head><body>
@@ -726,11 +858,22 @@ textarea{resize:vertical;min-height:44px}
 </div>
 </section>
 
+<section id="ecran_totp">
+<div class="boite">
+<h2>🔐 Accès protégé</h2>
+<p>Cette application est protégée par un code TOTP. Entrez le code à 6 chiffres affiché par votre application d'authentification.</p>
+<input id="totp_code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="●●●●●●">
+<button id="totp_valider">Valider</button>
+<div id="totp_msg"></div>
+</div>
+</section>
+
 <section class="modal" id="modal_cles" style="display:none">
 <button class="danger fermer" id="gc_fermer">✕</button>
 <h2>🔑 Clés d'accès</h2>
 <div id="gc_liste" class="fiche"></div>
 <div class="pied"><button type="button" id="gc_ajouter">＋ Ajouter une clé</button></div>
+<div id="totp_zone" class="fiche" style="margin-top:10px"></div>
 </section>
 
 <script>
@@ -947,7 +1090,7 @@ function ecranCle(mode){
   $('btn_cle_plus_tard').style.display=mode==='creer'?'block':'none';
   $('ecran_cle').style.display='flex';
 }
-function ouvrirApp(){ $('ecran_cle').style.display='none'; $('btn_gest').style.display='inline-block'; charger() }
+function ouvrirApp(){ $('ecran_cle').style.display='none'; $('ecran_totp').style.display='none'; $('btn_gest').style.display='inline-block'; charger() }
 async function creerCle(){
   cleMsg('');
   if(!SURDOMAINE){cleMsg("La clé d'accès n'est disponible que via https://"+DOMAINE_CLE);return}
@@ -1014,16 +1157,96 @@ $('gc_liste').addEventListener('click',async ev=>{
   listerCles();
 });
 $('gc_fermer').onclick=voileOff;
-$('btn_gest').onclick=()=>{$('modal_cles').style.display='block';$('voile').style.display='block';listerCles()};
+$('btn_gest').onclick=()=>{$('modal_cles').style.display='block';$('voile').style.display='block';listerCles();zoneTotp()};
 $('gc_ajouter').onclick=creerCle;
+// ---- code TOTP (protection de l'acces par IP) ----
+let TOTP_CONF=false, TOTP_OK=false;
+function ecranTotp(){
+  $('ecran_totp').style.display='flex';
+  $('totp_code').value='';
+  $('totp_msg').textContent='';
+  setTimeout(()=>$('totp_code').focus(),60);
+}
+async function validerTotp(){
+  $('totp_msg').textContent='';
+  const c=$('totp_code').value.replace(/[^0-9]/g,'');
+  if(c.length!==6){$('totp_msg').textContent='Entrez les 6 chiffres du code';return}
+  try{
+    const r=await fetch('/api/totp/verifier',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:c})});
+    const d=await r.json();
+    if(!r.ok){$('totp_msg').textContent=d.error||'erreur';return}
+    TOTP_OK=true;ouvrirApp();
+  }catch(e){$('totp_msg').textContent='Erreur : '+(e.message||e)}
+}
+$('totp_valider').onclick=validerTotp;
+$('totp_code').addEventListener('keydown',e=>{if(e.key==='Enter')validerTotp()});
+async function zoneTotp(){
+  const z=$('totp_zone');
+  let tt=null;
+  try{tt=await(await fetch('/api/totp/status')).json()}catch(e){}
+  const conf=!!(tt&&tt.configure);
+  TOTP_CONF=conf;TOTP_OK=!!(tt&&tt.debloque);
+  if(!conf){
+    z.innerHTML='<div class="gcrow"><span class="nom">Code TOTP — protection de l’accès par IP (désactivé)</span><button type="button" id="totp_on">Activer</button></div>';
+    $('totp_on').onclick=activerTotp;
+    return;
+  }
+  z.innerHTML='<div class="gcrow"><span class="nom">Code TOTP actif — protection de l’accès par IP</span><button type="button" class="danger" id="totp_off" title="Désactiver le code TOTP">✕</button></div>';
+  $('totp_off').onclick=async()=>{
+    try{
+      await apiPost('/api/totp/supprimer',{});
+      toast('Code TOTP désactivé — l’accès par IP redevient simple (Basic Auth seule)');
+    }catch(e){toast('⚠ '+(e.message||e),6000)}
+    zoneTotp();
+  };
+}
+async function activerTotp(){
+  try{
+    const r0=await fetch('/api/totp/nouveau');
+    const d0=await r0.json();
+    if(!r0.ok){toast('⚠ '+(d0.error||'erreur'),6000);return}
+    const z=$('totp_zone');
+    z.innerHTML='<div style="text-align:left">'
+      +'<p style="font-size:.85rem;color:var(--texte2);margin:6px 0">1. Dans votre application d’authentification (Google Authenticator, Aegis…), ajoutez un compte « Saisir une clé de configuration » et recopiez cette clé :</p>'
+      +'<div class="gcrow"><span class="nom" style="font-family:monospace;letter-spacing:1px">'+esc(d0.secret)+'</span><button type="button" data-copie="'+esc(d0.secret)+'" title="Copier la clé">📋</button></div>'
+      +'<p style="font-size:.85rem;color:var(--texte2);margin:10px 0 4px">2. Tapez le code à 6 chiffres affiché par l’application :</p>'
+      +'<input id="totp_act_code" inputmode="numeric" maxlength="6" placeholder="123456" style="width:100%;padding:9px;border:1px solid var(--bord);border-radius:8px;background:var(--fond);color:var(--texte);font-size:1rem">'
+      +'<button type="button" id="totp_act_ok" style="margin-top:8px">Valider et activer</button></div>';
+    z.addEventListener('click',async ev=>{
+      const b=ev.target.closest('[data-copie]');
+      if(!b)return;
+      try{await navigator.clipboard.writeText(b.dataset.copie)}catch(e){}
+      toast('Clé copiée');
+    });
+    $('totp_act_ok').onclick=async()=>{
+      const code=$('totp_act_code').value.replace(/[^0-9]/g,'');
+      try{
+        const r=await fetch('/api/totp/activer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({secret:d0.secret,code:code})});
+        const d=await r.json();
+        if(!r.ok){toast('⚠ '+(d.error||'erreur'),6000);return}
+        TOTP_CONF=true;TOTP_OK=true;
+        toast('✅ Code TOTP activé — protection de l’accès par IP');
+        zoneTotp();
+      }catch(e){toast('⚠ '+(e.message||e),6000)}
+    };
+  }catch(e){toast('⚠ '+(e.message||e),6000)}
+}
 async function initCle(){
   let st=null;
   try{st=await(await fetch('/api/passkey/status')).json()}catch(e){}
   CONFIGURE=!!(st&&st.configure);
   SESSION_OK=!!(st&&st.debloque);
-  if(SESSION_OK){ouvrirApp();return}
-  if(!SURDOMAINE){ouvrirApp();return}
-  ecranCle(CONFIGURE?'debloquer':'creer');
+  if(SURDOMAINE){
+    if(SESSION_OK){ouvrirApp();return}
+    ecranCle(CONFIGURE?'debloquer':'creer');
+    return;
+  }
+  let tt=null;
+  try{tt=await(await fetch('/api/totp/status')).json()}catch(e){}
+  TOTP_CONF=!!(tt&&tt.configure);
+  TOTP_OK=!!(tt&&tt.debloque);
+  if(TOTP_OK||!TOTP_CONF){ouvrirApp();return}
+  ecranTotp();
 }
 initCle();
 </script></body></html>"""
@@ -1040,13 +1263,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _json_session(self, obj, token):
+    def _json_session(self, obj, token, cookie="mdp_sk"):
         """Reponse JSON + cookie de session debloquee (30 jours)."""
         data = json.dumps(obj).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Set-Cookie",
-                         "mdp_sk=" + token + "; Path=/; HttpOnly; Secure; "
+                         cookie + "=" + token + "; Path=/; HttpOnly; Secure; "
                          "SameSite=Strict; Max-Age=2592000")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -1072,6 +1295,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(obj, code)
             elif u.path == "/api/passkey/list":
                 obj, code = passkey_liste(self)
+                self._json(obj, code)
+            elif u.path == "/api/totp/status":
+                self._json(totp_statut(self))
+            elif u.path == "/api/totp/nouveau":
+                obj, code = totp_nouveau(self)
                 self._json(obj, code)
             elif u.path == "/api/data":
                 if not acces_donnees(self):
@@ -1143,6 +1371,20 @@ class Handler(BaseHTTPRequestHandler):
                     body = {}
                 obj, code, _ = passkey_suppr(self, body)
                 self._json(obj, code)
+            elif u.path in ("/api/totp/activer", "/api/totp/verifier",
+                            "/api/totp/supprimer"):
+                try:
+                    body = json.loads(corps or b"{}")
+                except ValueError:
+                    body = {}
+                if u.path == "/api/totp/activer":
+                    obj, code, token = totp_activer(self, body)
+                elif u.path == "/api/totp/verifier":
+                    obj, code, token = totp_verifier(self, body)
+                else:
+                    obj, code, token = totp_suppr(self, body)
+                if token: self._json_session(obj, token, TOTP_COOKIE)
+                else: self._json(obj, code)
             elif u.path == "/api/fichier":
                 if not acces_donnees(self):
                     self._json({"error": "verrouille"}, 401); return

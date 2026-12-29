@@ -95,6 +95,23 @@ La Basic Auth nginx reste en place devant.
 - Tant qu'aucune clé n'est créée, l'application reste accessible comme
   avant (derrière la Basic Auth seule).
 
+### Code TOTP (protection de l'accès par IP)
+
+En complément des passkeys, l'accès par **IP** peut être protégé par un
+**code TOTP** (6 chiffres, changeant toutes les 30 s, RFC 6238 — le principe
+Google Authenticator). Le domaine n'est pas concerné (il a la passkey).
+
+- Activation : bouton 🔑 → section « Code TOTP » → **Activer** → recopier la
+  clé affichée dans votre application d'authentification (Google
+  Authenticator, Aegis, 2FAS…) → saisir le code à 6 chiffres → Valider ;
+- Une fois activé, toute visite via l'IP demande le code (écran dédié) ;
+- Session de 30 jours après validation (cookie `Secure` + `HttpOnly` +
+  `SameSite=Strict`) ;
+- Désactivation : bouton 🔑 → ✕ dans la section Code TOTP ;
+- Secours (téléphone perdu) : `sudo sqlite3 /opt/mdp/mdp.db "DELETE FROM
+  totp;"` puis `sudo systemctl restart mdp` — l'IP redevient accessible en
+  Basic Auth seule.
+
 ### En cas de perte de l'appareil
 
 Supprimer toutes les clés enregistrées en SSH sur le VPS :
