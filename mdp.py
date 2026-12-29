@@ -937,7 +937,7 @@ const SURDOMAINE=location.hostname===DOMAINE_CLE;
 let SESSION_OK=false, CONFIGURE=false, MODE_CLE='debloquer';
 function b64uEnc(buf){const b=new Uint8Array(buf);let s='';for(let i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).split('+').join('-').split('/').join('_').split('=').join('')}
 function b64uDec(s){s=s.split('-').join('+').split('_').join('/');while(s.length%4)s+='=';const bin=atob(s);const b=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)b[i]=bin.charCodeAt(i);return b}
-function cleMsg(m){$('cle_msg').textContent=m}
+function cleMsg(m){$('cle_msg').textContent=m;if(m&&$('ecran_cle').style.display!=='flex')toast(m)}
 function ecranCle(mode){
   MODE_CLE=mode;
   $('btn_cle').textContent=mode==='creer'?"🔑 Créer ma clé d'accès":'🔓 Déverrouiller';
