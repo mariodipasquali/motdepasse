@@ -973,7 +973,7 @@ async function creerCle(){
     if(!r.ok){cleMsg(d.error||'erreur');return}
     SESSION_OK=true;CONFIGURE=true;ouvrirApp();
     if($('modal_cles').style.display==='block')listerCles();
-  }catch(e){cleMsg("Création annulée ou impossible : "+(e.message||e))}
+  }catch(e){cleMsg("Création annulée ou impossible : "+(e&&e.name?e.name+(e.message?' — '+e.message:''):String(e)))}
 }
 async function debloquer(){
   cleMsg('');
@@ -996,7 +996,7 @@ async function debloquer(){
     const d=await r.json();
     if(!r.ok){cleMsg(d.error||'erreur');return}
     SESSION_OK=true;ouvrirApp();
-  }catch(e){cleMsg("Déverrouillage annulé ou impossible : "+(e.message||e))}
+  }catch(e){cleMsg("Déverrouillage annulé ou impossible : "+(e&&e.name?e.name+(e.message?' — '+e.message:''):String(e)))}
 }
 $('btn_cle').onclick=()=>{MODE_CLE==='creer'?creerCle():debloquer()};
 $('btn_cle_plus_tard').onclick=()=>{SESSION_OK=false;ouvrirApp()};
